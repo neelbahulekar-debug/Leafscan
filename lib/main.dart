@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:tflite_flutter/tflite_flutter.dart';
 import 'package:image/image.dart' as img;
 import 'package:share_plus/share_plus.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'translations.dart';
 import 'widgets/offline_banner.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -13,12 +14,17 @@ import 'models/scan_result.dart';
 import 'package:path_provider/path_provider.dart';
 import 'screens/history_screen.dart';
 import 'screens/about_screen.dart';
+import 'services/notification_service.dart';
+import 'package:printing/printing.dart';
+import 'services/pdf_service.dart';
+import 'services/leaf_validator.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Hive.initFlutter();
   Hive.registerAdapter(ScanResultAdapter());
   await Hive.openBox<ScanResult>('scan_history');
+  await NotificationService.init();
   runApp(const MyApp());
 }
 
@@ -51,31 +57,238 @@ class _HomeScreenState extends State<HomeScreen> {
   List<String> _classNames = [];
   File? _selectedImage;
 
-  // Top prediction
   String _result = '';
   String _confidence = '';
   String _rawClassName = '';
-
-  // Second prediction
   String _secondResult = '';
   String _secondConfidence = '';
-
-  // Uncertainty flag — true when top confidence < 80%
   bool _isUncertain = false;
-
   bool _isLoading = false;
   bool _modelLoaded = false;
   AppLanguage _language = AppLanguage.en;
+
+  // ── NEW: stores the specific reason a leaf was rejected ──────────────────
+  String? _leafRejectionReason;
+
+  final FlutterTts _tts = FlutterTts();
+  bool _isSpeaking = false;
+  bool _reminderSet = false;
+  bool _generatingPdf = false;
 
   @override
   void initState() {
     super.initState();
     _loadModel();
+    _initTts();
+  }
+
+  // ── TTS ────────────────────────────────────────────────────────────────────
+
+  Future<void> _initTts() async {
+    await _tts.setLanguage(Tr.ttsLanguageCode);
+    await _tts.setSpeechRate(0.45);
+    await _tts.setVolume(1.0);
+    await _tts.setPitch(1.0);
+    _tts.setCompletionHandler(() {
+      if (mounted) setState(() => _isSpeaking = false);
+    });
+    _tts.setCancelHandler(() {
+      if (mounted) setState(() => _isSpeaking = false);
+    });
+    _tts.setErrorHandler((_) {
+      if (mounted) setState(() => _isSpeaking = false);
+    });
+  }
+
+  Future<void> _speak() async {
+    if (_result.isEmpty) return;
+    await _tts.setLanguage(Tr.ttsLanguageCode);
+
+    String text;
+    if (_isNotLeaf) {
+      // Read the specific rejection reason aloud
+      text = _leafRejectionReason ?? Tr.voiceNotLeaf;
+    } else if (_isHealthy) {
+      text = '${Tr.voiceDetected}: $_result. ${Tr.voiceHealthy}';
+    } else if (_isUncertain) {
+      text = '${Tr.voiceDetected}: $_result. '
+          '${Tr.voiceConfidence}: $_confidence. '
+          '${Tr.voiceUncertain}';
+    } else {
+      final treatment = Tr.treatments[_rawClassName] ?? '';
+      text = '${Tr.voiceDetected}: $_result. '
+          '${Tr.voiceConfidence}: $_confidence. '
+          '${Tr.voiceTreatment}: $treatment';
+    }
+
+    setState(() => _isSpeaking = true);
+    await _tts.speak(text);
+  }
+
+  Future<void> _stopSpeaking() async {
+    await _tts.stop();
+    if (mounted) setState(() => _isSpeaking = false);
+  }
+
+  // ── PDF Export ─────────────────────────────────────────────────────────────
+
+  Future<void> _exportPdf() async {
+    if (_result.isEmpty || _isNotLeaf || _isError) return;
+
+    setState(() => _generatingPdf = true);
+
+    try {
+      final treatment = Tr.treatments[_rawClassName] ?? Tr.noTreatment;
+      final severityLabel =
+          _severity.isNotEmpty ? _severity['label'] as String : '';
+
+      final pdfFile = await PdfService.generateReport(
+        diseaseName: _result,
+        confidence: _confidence,
+        severity: severityLabel,
+        treatment: treatment,
+        imagePath: _selectedImage!.path,
+        isHealthy: _isHealthy,
+      );
+
+      await Printing.sharePdf(
+        bytes: await pdfFile.readAsBytes(),
+        filename: pdfFile.path.split('/').last,
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('PDF error: $e'),
+            backgroundColor: Colors.red[700],
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _generatingPdf = false);
+    }
+  }
+
+  // ── Reminder dialog ────────────────────────────────────────────────────────
+
+  Future<void> _showReminderDialog() async {
+    int selectedDays = 7;
+
+    final treatment = Tr.treatments[_rawClassName] ?? '';
+    String medicineHint = '';
+    const medicines = [
+      'Dithane M-45', 'Ridomil Gold', 'Blitox 50',
+      'Kavach', 'Confidor', 'Vertimec', 'Folicur',
+    ];
+    for (final m in medicines) {
+      if (treatment.contains(m)) {
+        medicineHint = m;
+        break;
+      }
+    }
+
+    final reminderBody = medicineHint.isNotEmpty
+        ? 'Time to re-apply $medicineHint on your $_result crop.'
+        : 'Time to re-check your $_result crop and apply treatment.';
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: [
+              Icon(Icons.alarm_add, color: Colors.green[700]),
+              const SizedBox(width: 8),
+              const Text('Set Treatment Reminder'),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Remind me to re-apply treatment in:',
+                style: TextStyle(color: Colors.grey[700], fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                children: [3, 5, 7, 10, 14].map((days) {
+                  final selected = selectedDays == days;
+                  return ChoiceChip(
+                    label: Text('$days days'),
+                    selected: selected,
+                    selectedColor: Colors.green[100],
+                    onSelected: (_) =>
+                        setDialogState(() => selectedDays = days),
+                    labelStyle: TextStyle(
+                      color: selected ? Colors.green[800] : Colors.grey[700],
+                      fontWeight: selected
+                          ? FontWeight.w600
+                          : FontWeight.normal,
+                    ),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.green[50],
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.green[200]!),
+                ),
+                child: Text(
+                  reminderBody,
+                  style: TextStyle(fontSize: 13, color: Colors.green[900]),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton.icon(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await NotificationService.scheduleReminder(
+                  title: '🌿 LeafScan Reminder',
+                  body: reminderBody,
+                  daysFromNow: selectedDays,
+                );
+                if (mounted) {
+                  setState(() => _reminderSet = true);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                          '✅ Reminder set for $selectedDays days from now'),
+                      backgroundColor: Colors.green[700],
+                      duration: const Duration(seconds: 3),
+                    ),
+                  );
+                }
+              },
+              icon: const Icon(Icons.alarm_on, size: 16),
+              label: const Text('Set Reminder'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.green[700],
+                foregroundColor: Colors.white,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   // ── Language toggle ────────────────────────────────────────────────────────
 
   void _toggleLanguage() {
+    _stopSpeaking();
     setState(() {
       if (_language == AppLanguage.en) {
         _language = AppLanguage.mr;
@@ -103,14 +316,10 @@ class _HomeScreenState extends State<HomeScreen> {
           ..sort((a, b) => int.parse(a).compareTo(int.parse(b)));
         _classNames = sortedKeys.map((k) => map[k].toString()).toList();
       }
-
       _interpreter =
           await Interpreter.fromAsset('assets/plant_disease_model.tflite');
-
       setState(() => _modelLoaded = true);
-      print('Model loaded! Classes: ${_classNames.length}');
     } catch (e) {
-      print('Error loading model: $e');
       setState(() => _result = 'Error loading model: $e');
     }
   }
@@ -122,6 +331,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final pickedFile = await picker.pickImage(source: source);
 
     if (pickedFile != null) {
+      await _stopSpeaking();
+
       final appDir = await getApplicationDocumentsDirectory();
       final fileName = '${DateTime.now().millisecondsSinceEpoch}.jpg';
       final savedImage =
@@ -135,8 +346,45 @@ class _HomeScreenState extends State<HomeScreen> {
         _secondResult = '';
         _secondConfidence = '';
         _isUncertain = false;
+        _reminderSet = false;
+        _leafRejectionReason = null; // ← reset on each new image
       });
+
+      final isLeaf = await _isLeafImage(savedImage);
+      if (!isLeaf) {
+        setState(() {
+          _result = 'not_a_leaf';
+          _confidence = '';
+          _isLoading = false;
+        });
+        return;
+      }
+
       await _runInference();
+    }
+  }
+
+  // ── Leaf check ─────────────────────────────────────────────────────────────
+
+  Future<bool> _isLeafImage(File imageFile) async {
+    try {
+      final bytes = await imageFile.readAsBytes();
+      img.Image? image = img.decodeImage(bytes);
+      if (image == null) return false;
+
+      final validation = LeafValidator.validate(image);
+
+      // Useful while tuning thresholds — remove before release
+      debugPrint('LeafValidator → ${validation.stats}');
+
+      if (!validation.isLeaf) {
+        _leafRejectionReason = validation.reason;
+      }
+
+      return validation.isLeaf;
+    } catch (e) {
+      debugPrint('LeafValidator error: $e');
+      return true; // fail-open on unexpected decode errors
     }
   }
 
@@ -144,7 +392,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _runInference() async {
     if (_interpreter == null || _selectedImage == null) return;
-
     setState(() => _isLoading = true);
 
     try {
@@ -152,37 +399,24 @@ class _HomeScreenState extends State<HomeScreen> {
       img.Image? image = img.decodeImage(imageBytes);
       if (image == null) throw Exception('Could not decode image');
 
-      print('Input shape: ${_interpreter!.getInputTensor(0).shape}');
-      print('Output shape: ${_interpreter!.getOutputTensor(0).shape}');
-
       img.Image resized = img.copyResize(image, width: 128, height: 128);
 
       var input = List.generate(
         1,
         (_) => List.generate(
           128,
-          (y) => List.generate(
-            128,
-            (x) {
-              final pixel = resized.getPixel(x, y);
-              return [
-                pixel.r / 255.0,
-                pixel.g / 255.0,
-                pixel.b / 255.0,
-              ];
-            },
-          ),
+          (y) => List.generate(128, (x) {
+            final pixel = resized.getPixel(x, y);
+            return [pixel.r / 255.0, pixel.g / 255.0, pixel.b / 255.0];
+          }),
         ),
       );
 
       var output =
           List.generate(1, (_) => List.filled(_classNames.length, 0.0));
-
       _interpreter!.run(input, output);
 
       List<double> scores = List<double>.from(output[0]);
-
-      // Sort indices by score descending — gives us Top-N easily
       List<int> sortedIndices = List.generate(scores.length, (i) => i)
         ..sort((a, b) => scores[b].compareTo(scores[a]));
 
@@ -192,30 +426,18 @@ class _HomeScreenState extends State<HomeScreen> {
       final secondScore = scores[secondIndex];
 
       setState(() {
-        // Top prediction
         _rawClassName = _classNames[topIndex];
         _result =
             _rawClassName.replaceAll('___', ' - ').replaceAll('_', ' ');
         _confidence = '${(topScore * 100).toStringAsFixed(1)}%';
-
-        // Second prediction
         _secondResult = _classNames[secondIndex]
             .replaceAll('___', ' - ')
             .replaceAll('_', ' ');
         _secondConfidence = '${(secondScore * 100).toStringAsFixed(1)}%';
-
-        // Flag uncertain results (below 80%)
         _isUncertain = topScore < 0.80;
-
         _isLoading = false;
       });
 
-      print('DEBUG rawClassName: "$_rawClassName"');
-      print('DEBUG key exists: ${Tr.treatments.containsKey(_rawClassName)}');
-      print(
-          'DEBUG top: $_result ($_confidence) | second: $_secondResult ($_secondConfidence) | uncertain: $_isUncertain');
-
-      // Save to Hive history
       final severityLabel = _getSeverityLabel(topScore * 100);
       final box = Hive.box<ScanResult>('scan_history');
       box.add(ScanResult(
@@ -226,7 +448,6 @@ class _HomeScreenState extends State<HomeScreen> {
         severity: severityLabel,
       ));
     } catch (e) {
-      print('Inference error: $e');
       setState(() {
         _result = 'Error: $e';
         _isLoading = false;
@@ -243,9 +464,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final severityLine = _severity.isNotEmpty
         ? '\n🔴 ${Tr.severity}: ${_severity['label']}'
         : '';
-    final uncertainLine = _isUncertain
-        ? '\n⚠️ ${Tr.uncertainWarning}'
-        : '';
+    final uncertainLine =
+        _isUncertain ? '\n⚠️ ${Tr.uncertainWarning}' : '';
     final secondLine = _secondResult.isNotEmpty
         ? '\n\n${Tr.alsoConsider} $_secondResult ($_secondConfidence)'
         : '';
@@ -263,21 +483,20 @@ $treatment
 ''';
 
     final xFile = XFile(_selectedImage!.path);
-    await Share.shareXFiles(
-      [xFile],
-      text: shareText,
-    );
+    await Share.shareXFiles([xFile], text: shareText);
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
   @override
   void dispose() {
+    _tts.stop();
     _interpreter?.close();
     super.dispose();
   }
 
   bool get _isError => _result.toLowerCase().contains('error');
+  bool get _isNotLeaf => _result == 'not_a_leaf';
   bool get _isHealthy => _result.toLowerCase().contains('healthy');
 
   String _getSeverityLabel(double score) {
@@ -310,7 +529,6 @@ $treatment
     };
   }
 
-  // Reusable confidence bar widget
   Widget _buildConfidenceBar(double value, Color color, String label) {
     return Row(
       children: [
@@ -326,15 +544,89 @@ $treatment
           ),
         ),
         const SizedBox(width: 8),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: color,
-          ),
-        ),
+        Text(label,
+            style: TextStyle(
+                fontSize: 12, fontWeight: FontWeight.w600, color: color)),
       ],
+    );
+  }
+
+  Widget _buildSpeakButton() {
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        onPressed: _isSpeaking ? () => _stopSpeaking() : () => _speak(),
+        icon: Icon(
+          _isSpeaking
+              ? Icons.stop_circle_outlined
+              : Icons.volume_up_outlined,
+          size: 18,
+        ),
+        label: Text(_isSpeaking ? Tr.voiceStop : Tr.voiceSpeak),
+        style: OutlinedButton.styleFrom(
+          foregroundColor:
+              _isSpeaking ? Colors.red[700] : Colors.green[800],
+          side: BorderSide(
+              color: _isSpeaking ? Colors.red[300]! : Colors.green[400]!),
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10)),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildReminderButton() {
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        onPressed: _reminderSet ? null : () => _showReminderDialog(),
+        icon: Icon(
+          _reminderSet ? Icons.alarm_on : Icons.alarm_add,
+          size: 18,
+        ),
+        label: Text(
+          _reminderSet ? 'Reminder Set ✓' : 'Set Treatment Reminder',
+        ),
+        style: OutlinedButton.styleFrom(
+          foregroundColor:
+              _reminderSet ? Colors.grey[600] : Colors.orange[800],
+          side: BorderSide(
+              color:
+                  _reminderSet ? Colors.grey[300]! : Colors.orange[300]!),
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10)),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPdfButton() {
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        onPressed: _generatingPdf ? null : _exportPdf,
+        icon: _generatingPdf
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.blue,
+                ),
+              )
+            : const Icon(Icons.picture_as_pdf_outlined, size: 18),
+        label: Text(
+            _generatingPdf ? 'Generating PDF...' : 'Export PDF Report'),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Colors.blue[800],
+          side: BorderSide(color: Colors.blue[300]!),
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10)),
+        ),
+      ),
     );
   }
 
@@ -352,21 +644,17 @@ $treatment
         backgroundColor: Colors.green[700],
         foregroundColor: Colors.white,
         actions: [
-  IconButton(
-    icon: const Icon(Icons.info_outline),
-    color: Colors.white,
-    onPressed: () => Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => const AboutScreen()),
-    ),
-  ),
-  IconButton(
-    icon: const Icon(Icons.history),
+          IconButton(
+            icon: const Icon(Icons.info_outline),
             color: Colors.white,
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const HistoryScreen()),
-            ),
+            onPressed: () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => const AboutScreen())),
+          ),
+          IconButton(
+            icon: const Icon(Icons.history),
+            color: Colors.white,
+            onPressed: () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => const HistoryScreen())),
           ),
           TextButton(
             onPressed: _toggleLanguage,
@@ -377,10 +665,9 @@ $treatment
                       ? 'मर'
                       : 'हि',
               style: const TextStyle(
-                color: Colors.white,
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-              ),
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold),
             ),
           ),
         ],
@@ -395,7 +682,8 @@ $treatment
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: _modelLoaded ? Colors.green[50] : Colors.orange[50],
+                  color:
+                      _modelLoaded ? Colors.green[50] : Colors.orange[50],
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
                       color: _modelLoaded ? Colors.green : Colors.orange),
@@ -407,13 +695,12 @@ $treatment
                         _modelLoaded
                             ? Icons.check_circle
                             : Icons.hourglass_empty,
-                        color: _modelLoaded ? Colors.green : Colors.orange),
+                        color:
+                            _modelLoaded ? Colors.green : Colors.orange),
                     const SizedBox(width: 8),
-                    Text(
-                      _modelLoaded
-                          ? '${Tr.modelReady} (${_classNames.length} ${Tr.classes})'
-                          : Tr.loadingModel,
-                    ),
+                    Text(_modelLoaded
+                        ? '${Tr.modelReady} (${_classNames.length} ${Tr.classes})'
+                        : Tr.loadingModel),
                   ],
                 ),
               ),
@@ -431,20 +718,16 @@ $treatment
                 child: _selectedImage != null
                     ? ClipRRect(
                         borderRadius: BorderRadius.circular(16),
-                        child:
-                            Image.file(_selectedImage!, fit: BoxFit.cover),
+                        child: Image.file(_selectedImage!, fit: BoxFit.cover),
                       )
                     : Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.eco,
-                              size: 64, color: Colors.green[300]),
+                          Icon(Icons.eco, size: 64, color: Colors.green[300]),
                           const SizedBox(height: 12),
-                          Text(
-                            Tr.selectImage,
-                            style: TextStyle(
-                                color: Colors.grey[500], fontSize: 16),
-                          ),
+                          Text(Tr.selectImage,
+                              style: TextStyle(
+                                  color: Colors.grey[500], fontSize: 16)),
                         ],
                       ),
               ),
@@ -486,9 +769,92 @@ $treatment
               ),
               const SizedBox(height: 24),
 
-              // ── Result card ────────────────────────────────────────────
+              // ── Result cards ───────────────────────────────────────────
               if (_isLoading)
                 const CircularProgressIndicator(color: Colors.green)
+
+              // ── Not-a-leaf card ────────────────────────────────────────
+              else if (_isNotLeaf)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: Colors.red[50],
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Colors.red[200]!),
+                  ),
+                  child: Column(
+                    children: [
+                      Icon(Icons.hide_image_outlined,
+                          size: 48, color: Colors.red[400]),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Not a Plant Leaf',
+                        style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.red[700]),
+                      ),
+                      const SizedBox(height: 8),
+                      // ── Shows the SPECIFIC reason from LeafValidator ──
+                      Text(
+                        _leafRejectionReason ??
+                            'Please take a clear photo of a plant leaf.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: Colors.red[600], fontSize: 14),
+                      ),
+                      const SizedBox(height: 12),
+                      // ── Tip box ───────────────────────────────────────
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.amber[50],
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.amber[200]!),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(Icons.lightbulb_outline,
+                                size: 16, color: Colors.amber[800]),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Tip: Hold the camera 15–30 cm from the leaf, '
+                                'ensure good lighting, and make sure the leaf '
+                                'fills most of the frame.',
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.amber[900]),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      _buildSpeakButton(),
+                      const SizedBox(height: 10),
+                      ElevatedButton.icon(
+                        onPressed: () => _pickImage(ImageSource.camera),
+                        icon: const Icon(Icons.camera_alt, size: 18),
+                        label: Text(Tr.scanAgain),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.green[700],
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                              vertical: 10, horizontal: 20),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+
+              // ── Disease / healthy result card ──────────────────────────
               else if (_result.isNotEmpty)
                 Container(
                   width: double.infinity,
@@ -497,27 +863,22 @@ $treatment
                     color: _isError ? Colors.red[50] : Colors.green[50],
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(
-                      color: _isError
-                          ? Colors.red[200]!
-                          : Colors.green[200]!,
-                    ),
+                        color: _isError
+                            ? Colors.red[200]!
+                            : Colors.green[200]!),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Header
                       Center(
-                        child: Text(
-                          Tr.detectionResult,
-                          style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: Colors.green[800],
-                              fontSize: 14),
-                        ),
+                        child: Text(Tr.detectionResult,
+                            style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.green[800],
+                                fontSize: 14)),
                       ),
                       const SizedBox(height: 10),
 
-                      // ── Uncertain warning banner ─────────────────────
                       if (_isUncertain) ...[
                         Container(
                           width: double.infinity,
@@ -526,8 +887,7 @@ $treatment
                               horizontal: 12, vertical: 8),
                           decoration: BoxDecoration(
                             color: Colors.amber[50],
-                            border:
-                                Border.all(color: Colors.amber[700]!),
+                            border: Border.all(color: Colors.amber[700]!),
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Row(
@@ -536,32 +896,24 @@ $treatment
                                   color: Colors.amber[800], size: 18),
                               const SizedBox(width: 8),
                               Expanded(
-                                child: Text(
-                                  Tr.uncertainWarning,
-                                  style: TextStyle(
-                                    color: Colors.amber[900],
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
+                                child: Text(Tr.uncertainWarning,
+                                    style: TextStyle(
+                                        color: Colors.amber[900],
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500)),
                               ),
                             ],
                           ),
                         ),
                       ],
 
-                      // ── Top prediction name ──────────────────────────
                       Center(
-                        child: Text(
-                          _result,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w600),
-                        ),
+                        child: Text(_result,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                fontSize: 18, fontWeight: FontWeight.w600)),
                       ),
 
-                      // ── Top confidence bar ───────────────────────────
                       if (_confidence.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         _buildConfidenceBar(
@@ -574,7 +926,6 @@ $treatment
                         ),
                       ],
 
-                      // ── Severity chip ────────────────────────────────
                       if (_severity.isNotEmpty) ...[
                         const SizedBox(height: 10),
                         Center(
@@ -586,34 +937,28 @@ $treatment
                                   .withOpacity(0.12),
                               borderRadius: BorderRadius.circular(20),
                               border: Border.all(
-                                  color:
-                                      _severity['color'] as Color),
+                                  color: _severity['color'] as Color),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(
-                                  _severity['icon'] as IconData,
-                                  size: 15,
-                                  color: _severity['color'] as Color,
-                                ),
+                                Icon(_severity['icon'] as IconData,
+                                    size: 15,
+                                    color: _severity['color'] as Color),
                                 const SizedBox(width: 4),
                                 Text(
-                                  '${Tr.severity}: ${_severity['label']}',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color:
-                                        _severity['color'] as Color,
-                                  ),
-                                ),
+                                    '${Tr.severity}: ${_severity['label']}',
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color:
+                                            _severity['color'] as Color)),
                               ],
                             ),
                           ),
                         ),
                       ],
 
-                      // ── Second prediction ────────────────────────────
                       if (_secondResult.isNotEmpty && !_isError) ...[
                         const SizedBox(height: 14),
                         Divider(color: Colors.green[100]),
@@ -623,25 +968,19 @@ $treatment
                             Icon(Icons.looks_two_outlined,
                                 size: 15, color: Colors.grey[500]),
                             const SizedBox(width: 5),
-                            Text(
-                              Tr.alsoConsider,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.grey[600],
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
+                            Text(Tr.alsoConsider,
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.grey[600],
+                                    fontWeight: FontWeight.w500)),
                           ],
                         ),
                         const SizedBox(height: 6),
-                        Text(
-                          _secondResult,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.grey[700],
-                          ),
-                        ),
+                        Text(_secondResult,
+                            style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.grey[700])),
                         const SizedBox(height: 4),
                         _buildConfidenceBar(
                           (double.tryParse(_secondConfidence
@@ -653,7 +992,6 @@ $treatment
                         ),
                       ],
 
-                      // ── Treatment section ────────────────────────────
                       if (!_isError && treatment.isNotEmpty) ...[
                         const SizedBox(height: 16),
                         Divider(color: Colors.green[200]),
@@ -675,66 +1013,77 @@ $treatment
                                   ? Tr.healthyStatus
                                   : Tr.treatmentTitle,
                               style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 13,
-                                color: _isHealthy
-                                    ? Colors.green[700]
-                                    : Colors.orange[800],
-                              ),
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13,
+                                  color: _isHealthy
+                                      ? Colors.green[700]
+                                      : Colors.orange[800]),
                             ),
                           ],
                         ),
                         const SizedBox(height: 8),
-                        Text(
-                          treatment,
-                          style: const TextStyle(
-                              fontSize: 14, height: 1.6),
-                        ),
+                        Text(treatment,
+                            style: const TextStyle(
+                                fontSize: 14, height: 1.6)),
                       ],
 
-                      // ── Scan Again + Share buttons ────────────────────────────────────────
-if (!_isError) ...[
-  const SizedBox(height: 16),
-  Divider(color: Colors.green[200]),
-  const SizedBox(height: 8),
-  Row(
-    children: [
-      // Scan Again
-      Expanded(
-        child: ElevatedButton.icon(
-          onPressed: () => _pickImage(ImageSource.camera),
-          icon: const Icon(Icons.camera_alt, size: 18),
-          label: Text(Tr.scanAgain),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Colors.green[700],
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-        ),
-      ),
-      const SizedBox(width: 10),
-      // Share
-      Expanded(
-        child: OutlinedButton.icon(
-          onPressed: _shareResult,
-          icon: const Icon(Icons.share, size: 18),
-          label: Text(Tr.shareResult),
-          style: OutlinedButton.styleFrom(
-            foregroundColor: Colors.green[800],
-            side: BorderSide(color: Colors.green[400]!),
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-        ),
-      ),
-    ],
-  ),
-],
+                      // ── Action buttons ─────────────────────────────────
+                      if (!_isError) ...[
+                        const SizedBox(height: 16),
+                        Divider(color: Colors.green[200]),
+                        const SizedBox(height: 8),
+
+                        _buildSpeakButton(),
+                        const SizedBox(height: 10),
+
+                        if (!_isHealthy) ...[
+                          _buildReminderButton(),
+                          const SizedBox(height: 10),
+                        ],
+
+                        _buildPdfButton(),
+                        const SizedBox(height: 10),
+
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                onPressed: () =>
+                                    _pickImage(ImageSource.camera),
+                                icon: const Icon(Icons.camera_alt, size: 18),
+                                label: Text(Tr.scanAgain),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: Colors.green[700],
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                      vertical: 10),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius:
+                                          BorderRadius.circular(10)),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: _shareResult,
+                                icon: const Icon(Icons.share, size: 18),
+                                label: Text(Tr.shareResult),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.green[800],
+                                  side: BorderSide(
+                                      color: Colors.green[400]!),
+                                  padding: const EdgeInsets.symmetric(
+                                      vertical: 10),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius:
+                                          BorderRadius.circular(10)),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),

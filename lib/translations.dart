@@ -38,27 +38,48 @@ class Tr {
   static String get alsoConsider => _s('Also consider:', 'हे पण पहा:', 'इसे भी देखें:');
   static String get scanAgain => _s('Scan Again', 'पुन्हा स्कॅन करा', 'फिर से स्कैन करें');
   static String get aboutTitle => _s('About', 'माहिती', 'जानकारी');
-static String get aboutVersion => _s('Version 1.0 — ASEP Project', 'आवृत्ती १.० — ASEP प्रकल्प', 'संस्करण 1.0 — ASEP प्रोजेक्ट');
-static String get aboutModelTitle => _s('ML Model', 'ML मॉडेल', 'ML मॉडल');
-static String get aboutAccuracyLabel => _s('Accuracy', 'अचूकता', 'सटीकता');
-static String get aboutArchLabel => _s('Architecture', 'आर्किटेक्चर', 'आर्किटेक्चर');
-static String get aboutDatasetLabel => _s('Dataset', 'डेटासेट', 'डेटासेट');
-static String get aboutInputLabel => _s('Input Size', 'इनपुट आकार', 'इनपुट साइज़');
-static String get aboutFormatLabel => _s('Model Format', 'मॉडेल फॉर्मेट', 'मॉडल फॉर्मेट');
-static String get aboutCropsTitle => _s('Supported Crops', 'समर्थित पिके', 'समर्थित फसलें');
-static String get aboutCropPepper => _s('Bell Pepper (Mirchi)', 'मिरची', 'मिर्ची');
-static String get aboutCropPotato => _s('Potato (Batata)', 'बटाटा', 'आलू');
-static String get aboutCropTomato => _s('Tomato (Tamatar)', 'टोमॅटो', 'टमाटर');
-static String get aboutClasses => _s('classes', 'वर्ग', 'वर्ग');
-static String get aboutDisclaimer => _s(
-  'This app is for guidance only. Real-world accuracy may vary. Always verify results with a local agronomist before applying any treatment.',
-  'हे अॅप केवळ मार्गदर्शनासाठी आहे. प्रत्यक्ष अचूकता वेगळी असू शकते. कोणताही उपाय करण्यापूर्वी स्थानिक कृषी तज्ञांशी पडताळणी करा.',
-  'यह ऐप केवल मार्गदर्शन के लिए है। वास्तविक सटीकता भिन्न हो सकती है। कोई भी उपचार करने से पहले स्थानिक कृषि विशेषज्ञ से सत्यापित करें।',
-);
-static String get aboutDevTitle => _s('Developer', 'विकसक', 'डेवलपर');
-static String get aboutDevNameLabel => _s('Developer', 'नाव', 'नाम');
-static String get aboutCourseLabel => _s('Course', 'कोर्स', 'कोर्स');
-static String get aboutCollegeLabel => _s('Location', 'स्थान', 'स्थान');
+  static String get aboutVersion => _s('Version 1.0 — ASEP Project', 'आवृत्ती १.० — ASEP प्रकल्प', 'संस्करण 1.0 — ASEP प्रोजेक्ट');
+  static String get aboutModelTitle => _s('ML Model', 'ML मॉडेल', 'ML मॉडल');
+  static String get aboutAccuracyLabel => _s('Accuracy', 'अचूकता', 'सटीकता');
+  static String get aboutArchLabel => _s('Architecture', 'आर्किटेक्चर', 'आर्किटेक्चर');
+  static String get aboutDatasetLabel => _s('Dataset', 'डेटासेट', 'डेटासेट');
+  static String get aboutInputLabel => _s('Input Size', 'इनपुट आकार', 'इनपुट साइज़');
+  static String get aboutFormatLabel => _s('Model Format', 'मॉडेल फॉर्मेट', 'मॉडल फॉर्मेट');
+  static String get aboutCropsTitle => _s('Supported Crops', 'समर्थित पिके', 'समर्थित फसलें');
+  static String get aboutCropPepper => _s('Bell Pepper (Mirchi)', 'मिरची', 'मिर्ची');
+  static String get aboutCropPotato => _s('Potato (Batata)', 'बटाटा', 'आलू');
+  static String get aboutCropTomato => _s('Tomato (Tamatar)', 'टोमॅटो', 'टमाटर');
+  static String get aboutClasses => _s('classes', 'वर्ग', 'वर्ग');
+  static String get aboutDisclaimer => _s(
+    'This app is for guidance only. Real-world accuracy may vary. Always verify results with a local agronomist before applying any treatment.',
+    'हे अॅप केवळ मार्गदर्शनासाठी आहे. प्रत्यक्ष अचूकता वेगळी असू शकते. कोणताही उपाय करण्यापूर्वी स्थानिक कृषी तज्ञांशी पडताळणी करा.',
+    'यह ऐप केवल मार्गदर्शन के लिए है। वास्तविक सटीकता भिन्न हो सकती है। कोई भी उपचार करने से पहले स्थानिक कृषि विशेषज्ञ से सत्यापित करें।',
+  );
+  static String get aboutDevTitle => _s('Developer', 'विकसक', 'डेवलपर');
+  static String get aboutDevNameLabel => _s('Developer', 'नाव', 'नाम');
+  static String get aboutCourseLabel => _s('Course', 'कोर्स', 'कोर्स');
+  static String get aboutCollegeLabel => _s('Location', 'स्थान', 'स्थान');
+
+  // ── Voice Output Strings ───────────────────────────────────────────────────
+  static String get voiceSpeak => _s('Speak', 'ऐका', 'सुनें');
+  static String get voiceStop => _s('Stop', 'थांबा', 'रोकें');
+  static String get voiceDetected => _s('Detected', 'आढळले', 'पाया गया');
+  static String get voiceConfidence => _s('Confidence', 'खात्री', 'भरोसा');
+  static String get voiceTreatment => _s('Treatment', 'उपाय', 'उपाय');
+  static String get voiceHealthy => _s('Your plant is healthy.', 'तुमचे झाड निरोगी आहे.', 'आपका पौधा स्वस्थ है.');
+  static String get voiceNotLeaf => _s(
+    'This does not appear to be a plant leaf. Please take a clear photo of a leaf.',
+    'हे झाडाचे पान नाही. कृपया पानाचा स्पष्ट फोटो घ्या.',
+    'यह पौधे की पत्ती नहीं लगती। कृपया पत्ती का स्पष्ट फोटो लें।',
+  );
+  static String get voiceUncertain => _s(
+    'Low confidence result. Please verify with an agronomist.',
+    'कमी खात्रीचा निकाल. कृपया कृषी तज्ञांशी पडताळा करा.',
+    'कम भरोसे का परिणाम। कृपया कृषि विशेषज्ञ से जांच करें।',
+  );
+
+  // ── TTS language codes ─────────────────────────────────────────────────────
+  static String get ttsLanguageCode => _s('en-IN', 'mr-IN', 'hi-IN');
 
   // ── Helper ─────────────────────────────────────────────────────────────────
   static String _s(String en, String mr, String hi) {
@@ -235,7 +256,6 @@ static String get aboutCollegeLabel => _s('Location', 'स्थान', 'स्
   // ── Marathi ────────────────────────────────────────────────────────────────
   static const _treatmentsMr = {
 
-    // ── मिरची / Pepper ────────────────────────────────────────────────────────
     'Pepper__bell___Bacterial_spot':
         'पीक: मिरची\n'
         'हंगाम सावधानी: खरीप हंगामात (जुलै–ऑक्टोबर) जास्त आर्द्रतेमुळे हा रोग सर्वाधिक आढळतो.\n\n'
@@ -255,7 +275,6 @@ static String get aboutCollegeLabel => _s('Location', 'स्थान', 'स्
         'महिन्यातून एकदा NPK (१९:१९:१९) खत द्या. '
         'दर ३–४ दिवसांनी पानांचा खालचा भाग तपासा — लवकर डाग किंवा किडे दिसल्यास लगेच उपाय करा.',
 
-    // ── बटाटा / Potato ────────────────────────────────────────────────────────
     'Potato___Early_blight':
         'पीक: बटाटा\n'
         'हंगाम सावधानी: रब्बी हंगामात (ऑक्टोबर–फेब्रुवारी) सामान्य. लागवडीनंतर ३० दिवसांनी लक्ष ठेवा.\n\n'
@@ -286,7 +305,6 @@ static String get aboutCollegeLabel => _s('Location', 'स्थान', 'स्
         'पावसानंतर दर ३–४ दिवसांनी पाने तपासा. '
         'शेतात चांगला निचरा असल्याची खात्री करा — पाणी साचल्याने रोग येतो.',
 
-    // ── टोमॅटो / Tomato ──────────────────────────────────────────────────────
     'Tomato_Bacterial_spot':
         'पीक: टोमॅटो\n'
         'हंगाम सावधानी: खरीप (जून–ऑक्टोबर) मध्ये सामान्य. पाऊस आणि दमट रात्रींनंतर वेगाने पसरतो.\n\n'
@@ -388,7 +406,6 @@ static String get aboutCollegeLabel => _s('Location', 'स्थान', 'स्
   // ── Hindi ──────────────────────────────────────────────────────────────────
   static const _treatmentsHi = {
 
-    // ── मिर्ची / Pepper ───────────────────────────────────────────────────────
     'Pepper__bell___Bacterial_spot':
         'फसल: मिर्ची\n'
         'मौसम सावधानी: खरीफ मौसम (जुलाई–अक्टूबर) में उच्च नमी के कारण यह रोग सबसे ज्यादा फैलता है।\n\n'
@@ -408,7 +425,6 @@ static String get aboutCollegeLabel => _s('Location', 'स्थान', 'स्
         'महीने में एक बार NPK (19:19:19) खाद दें। '
         'हर 3–4 दिन में पत्तियों का निचला हिस्सा जांचें — जल्दी धब्बे या कीड़े दिखें तो तुरंत उपाय करें।',
 
-    // ── आलू / Potato ──────────────────────────────────────────────────────────
     'Potato___Early_blight':
         'फसल: आलू\n'
         'मौसम सावधानी: रबी मौसम (अक्टूबर–फरवरी) में आम। रोपाई के 30 दिन बाद से ध्यान रखें।\n\n'
@@ -439,7 +455,6 @@ static String get aboutCollegeLabel => _s('Location', 'स्थान', 'स्
         'बारिश के बाद हर 3–4 दिन में पत्तियां जांचें। '
         'खेत में अच्छी जल निकासी सुनिश्चित करें — पानी जमा होने से रोग आता है।',
 
-    // ── टमाटर / Tomato ────────────────────────────────────────────────────────
     'Tomato_Bacterial_spot':
         'फसल: टमाटर\n'
         'मौसम सावधानी: खरीफ (जून–अक्टूबर) में आम। बारिश और उमस भरी रातों के बाद तेजी से फैलता है।\n\n'
@@ -492,7 +507,7 @@ static String get aboutCollegeLabel => _s('Location', 'स्थान', 'स्
 
     'Tomato_Spider_mites_Two_spotted_spider_mite':
         'फसल: टमाटर\n'
-        'मौसम सावधानी: गर्म सूखे मौसम में (मार्च–जून और अक्टूबर–नवंबर) सबसे ज्यादा नुकसान।\n\n'
+        'मौसम सावधानी: गर्म सूखे मौसम में (मार्च–जून और अक्टूबर–नोव्हेंबर) सबसे ज्यादा नुकसान।\n\n'
         'बहुत छोटे लालसर-भूरे माइट्स पत्तियों का रस चूस रहे हैं — पत्तियां फीकी, पीली और बारीक जाले वाली दिखती हैं। '
         'डाइकोफोल 18.5% EC या एबामेक्टिन 1.8% EC (Vertimec) — लेबल के अनुसार — स्प्रे करें। '
         'जैविक विकल्प: नीम तेल (5 मि.ली. प्रति लीटर) + कुछ बूंदें तरल साबुन पत्तियों के नीचे स्प्रे करें। '
